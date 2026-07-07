@@ -1,0 +1,51 @@
+{
+  "name": "claude-web-to-cowork",
+  "version": "1.0.0",
+  "description": "Import Claude web-exported conversations into Cowork (Claude Desktop) local sessions",
+  "main": "src/index.js",
+  "bin": {
+    "claude-web-to-cowork": "./bin/cli.js",
+    "cwtc": "./bin/cli.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node bin/cli.js",
+    "test": "node --test test/*.test.js",
+    "build:win": "pkg bin/cli.js -t node22-win-x64 -o dist/cwtc-win-x64.exe",
+    "build:mac": "pkg bin/cli.js -t node22-macos-x64 -o dist/cwtc-macos-x64",
+    "build:mac-arm": "pkg bin/cli.js -t node22-macos-arm64 -o dist/cwtc-macos-arm64",
+    "build:all": "npm run build:win && npm run build:mac && npm run build:mac-arm"
+  },
+  "keywords": [
+    "claude",
+    "claude-ai",
+    "cowork",
+    "conversation",
+    "import",
+    "export",
+    "migration",
+    "claude-desktop"
+  ],
+  "author": {
+    "name": "chuiyu",
+    "email": "ana52070@github",
+    "url": "https://chuiyu.wiki"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ana52070/claude-web-to-cowork"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "pkg": "^5.8.1"
+  }
+}
