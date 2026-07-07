@@ -51,6 +51,7 @@ cwtc import-all ./conversations.json
 | `cwtc imported` | List already-imported sessions |
 | `cwtc remove <sessionId>` | Remove an imported session |
 | `cwtc backup` | Back up current Cowork sessions |
+| `cwtc import-memories <file> <dir>` | Import memories into project memory directory |
 | `cwtc doctor` | Diagnose environment |
 
 ### How to Export from Claude Web

@@ -14,6 +14,7 @@
  *   cwtc remove <sessionId>            删除已导入
  *   cwtc backup                        备份 Cowork 数据
  *   cwtc doctor                        诊断环境
+ *   cwtc import-memories <file> <dir>  导入记忆到项目记忆目录
  */
 
 const fs = require('fs');
@@ -41,6 +42,7 @@ claude-web-to-cowork (cwtc)  v1.0.0
   cwtc remove <id>              删除已导入
   cwtc backup                   备份 Cowork 目录
   cwtc doctor                   诊断环境
+  cwtc import-memories <file> <memory-dir>  导入记忆到项目记忆目录
 
 示例:
   cwtc list ./conversations.json
@@ -302,6 +304,115 @@ async function cmdBackup() {
     console.log('✅ 备份完成: ' + bp);
 }
 
+async function cmdImportMemories(memFile, memDir) {
+    if (!fs.existsSync(memFile)) {
+        console.error('错误: 文件不存在 - ' + memFile);
+        return;
+    }
+    if (!fs.existsSync(memDir)) {
+        console.error('错误: 目录不存在 - ' + memDir);
+        return;
+    }
+
+    const raw = fs.readFileSync(memFile, 'utf8');
+    let data;
+    try { data = JSON.parse(raw); } catch (e) {
+        console.error('错误: JSON 解析失败 - ' + e.message);
+        return;
+    }
+
+    // 提取记忆文本
+    let text = '';
+    if (Array.isArray(data)) {
+        text = data[0]?.conversations_memory || '';
+    } else if (data.conversations_memory) {
+        text = data.conversations_memory;
+    }
+    if (!text) { console.error('未找到 memories 数据'); return; }
+
+    // 按章节拆分
+    const sections = [
+        { key: 'Work context', name: 'work-context', title: '工作上下文', desc: '学业和实验室角色', type: 'user' },
+        { key: 'Personal context', name: 'personal-context', title: '个人背景', desc: '个人信息和偏好', type: 'user' },
+        { key: 'Top of mind', name: 'top-of-mind', title: '当前重点', desc: '当前项目和任务', type: 'project' },
+    ];
+
+    // Brief history 子章节
+    const historySubs = [
+        { key: 'Recent months', name: 'project-history-recent', title: '近期项目历史', desc: '近期工作' },
+        { key: 'Earlier context', name: 'project-history-earlier', title: '早期项目历史', desc: '早期部署和项目' },
+        { key: 'Long-term background', name: 'background-profile', title: '长期背景档案', desc: '专长和经历' },
+    ];
+
+    const otherSections = [
+        { key: 'Other instructions', name: 'important-notes', title: '重要备忘', desc: '关键配置', type: 'reference' },
+    ];
+
+    let count = 0;
+    const indexEntries = [];
+
+    function writeMemoryEntry(name, title, desc, type, content) {
+        const filepath = path.join(memDir, name + '.md');
+        if (fs.existsSync(filepath)) {
+            console.log('  ⏭ 已存在: ' + name + '.md');
+            indexEntries.push({ title, file: name + '.md', desc });
+            return;
+        }
+        const frontmatter = `---
+name: ${name}
+description: ${desc}
+metadata:
+  type: ${type}
+---
+
+# ${title}
+
+${content.trim()}`;
+        fs.writeFileSync(filepath, frontmatter, 'utf8');
+        console.log('  ✓ ' + name + '.md');
+        indexEntries.push({ title, file: name + '.md', desc });
+        count++;
+    }
+
+    function extractSection(sectionKey) {
+        const pattern = new RegExp(`\\*\\*${sectionKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\*\\*\\n\\n([\\s\\S]*?)(?=\\n\\*\\*|$)`, 'i');
+        const m = text.match(pattern);
+        return m ? m[1].trim() : '';
+    }
+
+    function extractSub(fromText, subKey) {
+        const p = new RegExp(`\\*${subKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\*\\n\\n([\\s\\S]*?)(?=\\n\\*[A-Z]|$)`, 'i');
+        const m = fromText.match(p);
+        return m ? m[1].trim() : '';
+    }
+
+    // 处理顶级章节
+    for (const s of sections) {
+        const content = extractSection(s.key);
+        if (content) writeMemoryEntry(s.name, s.title, s.desc, s.type, content);
+    }
+
+    // 处理 Brief history 子章节
+    const historyContent = extractSection('Brief history');
+    for (const hs of historySubs) {
+        const content = extractSub(historyContent, hs.key);
+        if (content) writeMemoryEntry(hs.name, hs.title, hs.desc, 'project', content);
+    }
+
+    // Other instructions
+    for (const s of otherSections) {
+        const content = extractSection(s.key);
+        if (content) writeMemoryEntry(s.name, s.title, s.desc, s.type, content);
+    }
+
+    // 更新 MEMORY.md
+    const indexPath = path.join(memDir, 'MEMORY.md');
+    const indexLines = indexEntries.map(e => `- [${e.title}](${e.file}) — ${e.desc}`);
+    fs.writeFileSync(indexPath, indexLines.join('\n') + '\n', 'utf8');
+
+    console.log(`\n✅ 记忆导入完成! ${count} 条新建, ${indexEntries.length} 条总计`);
+}
+
 // ========== 入口 ==========
 
 async function main() {
@@ -312,6 +423,13 @@ async function main() {
     if (cmd === 'doctor') { doctor(); return; }
     if (cmd === 'backup') { await cmdBackup(); return; }
     if (cmd === 'imported') { await cmdImported(); return; }
+    if (cmd === 'import-memories') {
+        const memFile = args[1];
+        const memDir = args[2];
+        if (!memFile || !memDir) { console.error('用法: cwtc import-memories <memories.json> <memory-dir>'); return; }
+        await cmdImportMemories(memFile, memDir);
+        return;
+    }
 
     // 需要文件参数的命令
     const fileArg = args[args.length - 1];

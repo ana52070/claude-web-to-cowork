@@ -1,6 +1,6 @@
 {
   "name": "claude-web-to-cowork",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Import Claude web-exported conversations into Cowork (Claude Desktop) local sessions",
   "main": "src/index.js",
   "bin": {
