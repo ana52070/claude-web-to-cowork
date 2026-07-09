@@ -1,15 +1,64 @@
 /**
  * 文件写入模块
  * 将转换后的数据写入 Cowork 本地会话目录
+ *
+ * Cowork 在两个位置存储会话数据:
+ *   1. local-agent-mode-sessions/{orgId}/00000000/ — 对话数据和 transcript
+ *   2. claude-code-sessions/{accountUuid}/{projectUuid}/ — 会话注册表
+ * 两个位置都需要写入，否则无法继续聊天。
  */
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const crypto = require('crypto');
 const { encodeProjectName } = require('./platforms');
 
 /**
- * 写入会话到 Cowork 目录
+ * 获取 claude-code-sessions 目录
+ */
+function getClaudeCodeSessionsDir() {
+    const platform = os.platform();
+    let appDataBase;
+
+    if (platform === 'win32') {
+        appDataBase = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    } else if (platform === 'darwin') {
+        appDataBase = path.join(os.homedir(), 'Library', 'Application Support');
+    } else {
+        appDataBase = path.join(os.homedir(), '.local', 'share');
+    }
+    return path.join(appDataBase, 'Claude-3p', 'claude-code-sessions');
+}
+
+/**
+ * 在 claude-code-sessions 下查找或使用第一个可用的 account/project 目录
+ */
+function findCCSTargetDir() {
+    const base = getClaudeCodeSessionsDir();
+    if (!fs.existsSync(base)) return null;
+
+    try {
+        const accounts = fs.readdirSync(base, { withFileTypes: true })
+            .filter(e => e.isDirectory() && !e.name.startsWith('.'));
+        for (const acc of accounts) {
+            const accDir = path.join(base, acc.name);
+            const projects = fs.readdirSync(accDir, { withFileTypes: true })
+                .filter(e => e.isDirectory() && !e.name.startsWith('.'));
+            if (projects.length > 0) {
+                return {
+                    dir: path.join(accDir, projects[0].name),
+                    accountUuid: acc.name,
+                    projectUuid: projects[0].name,
+                };
+            }
+        }
+    } catch (_) {}
+    return null;
+}
+
+/**
+ * 写入会话到 Cowork 目录 (两个位置)
  * @param {object} result - convertConversation 的返回值
  */
 function writeSession(result) {
@@ -42,7 +91,7 @@ function writeSession(result) {
         fs.mkdirSync(p, { recursive: true });
     }
 
-    // 1. 会话元数据
+    // 1. 会话元数据 (local-agent-mode-sessions)
     fs.writeFileSync(paths.metadataPath, JSON.stringify(metadata, null, 2), 'utf8');
 
     // 2. 项目 JSONL (Core: Cowork 读取此文件)
@@ -77,6 +126,41 @@ function writeSession(result) {
     // 6. .last-cleanup
     fs.writeFileSync(paths.lastCleanupPath, Date.now().toString(), 'utf8');
 
+    // 7. claude-code-sessions 注册 (关键! 没有这个就无法继续聊天)
+    const ccsTarget = findCCSTargetDir();
+    if (ccsTarget) {
+        const ccsPath = path.join(ccsTarget.dir, metadata.sessionId + '.json');
+        fs.writeFileSync(ccsPath, JSON.stringify({
+            sessionId: metadata.sessionId,
+            cliSessionId: metadata.cliSessionId,
+            cwd: metadata.cwd || 'C:\\Users\\Administrator',
+            originCwd: metadata.cwd || 'C:\\Users\\Administrator',
+            lastFocusedAt: metadata.lastActivityAt || Date.now(),
+            createdAt: metadata.createdAt || Date.now(),
+            lastActivityAt: metadata.lastActivityAt || Date.now(),
+            model: metadata.model || 'claude-sonnet-4-6',
+            effort: 'medium',
+            isArchived: false,
+            title: metadata.title || '',
+            titleSource: 'auto',
+            permissionMode: 'acceptEdits',
+            enabledMcpTools: {
+                'local:mcp-registry:search_mcp_registry': false,
+                'local:mcp-registry:suggest_connectors': false,
+                'local:plugins:suggest_plugin_install': false,
+                'local:plugins:search_plugins': false,
+                'local:plugins:list_plugins': false,
+            },
+            remoteMcpServersConfig: [],
+            completedTurns: 1,
+            alwaysAllowedReasons: [],
+            sessionPermissionUpdates: [],
+            classifierSummaryEnabled: false,
+            spawnSeed: {},
+        }, null, 2), 'utf8');
+        paths.ccsPath = ccsPath;
+    }
+
     return { paths, lineCount: projectLines.length };
 }
 
@@ -91,7 +175,7 @@ function backupDirectory(targetDir) {
 }
 
 /**
- * 删除单个会话
+ * 删除单个会话 (两个位置都清理)
  */
 function removeSession(sessionsDir, sessionId) {
     const metaPath = path.join(sessionsDir, sessionId + '.json');
@@ -106,6 +190,17 @@ function removeSession(sessionsDir, sessionId) {
         fs.rmSync(sessionDir, { recursive: true, force: true });
         results.push(sessionDir);
     }
+
+    // 同时清理 claude-code-sessions
+    const ccsTarget = findCCSTargetDir();
+    if (ccsTarget) {
+        const ccsPath = path.join(ccsTarget.dir, sessionId + '.json');
+        if (fs.existsSync(ccsPath)) {
+            fs.unlinkSync(ccsPath);
+            results.push(ccsPath);
+        }
+    }
+
     return results;
 }
 
